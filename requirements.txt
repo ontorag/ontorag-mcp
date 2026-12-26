@@ -4,3 +4,4 @@ numpy>=1.24
 mirage-ai
 # Serverless/stateless ontology mode materializes the index into Redis (24h TTL).
 redis>=5
+PyJWT[crypto]>=2.8  # GitHub App: the App JWT (RS256) that mints installation tokens

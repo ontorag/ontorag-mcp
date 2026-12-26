@@ -53,14 +53,29 @@ class LocalSource:
 
 class MirageGitHubSource:
     """Read dataset files from a GitHub repo via mirage-ai's GitHub resource,
-    surfaced as a read-only virtual disk mounted at /d."""
-    def __init__(self, owner, repo, ref=None, token=None):
+    surfaced as a read-only virtual disk mounted at /d.
+
+    Authentication, in order: a GitHub App (``app``: an installation token for this
+    repo, renewed before it expires, see github_app.py), else ``token`` (or
+    GITHUB_TOKEN). ``base_url`` points Mirage at another API root (a fake in tests)."""
+    def __init__(self, owner, repo, ref=None, token=None, app=None, base_url=None):
         from mirage import MountMode, Workspace
         from mirage.resource.github import GitHubConfig, GitHubResource
         self.owner, self.repo, self.ref = owner, repo, ref or "main"
-        res = GitHubResource(config=GitHubConfig(token=token or os.environ.get("GITHUB_TOKEN")),
+        self.app = app
+        if app is not None:
+            from .github_app import InstallationToken
+            secret = InstallationToken(app, owner, repo)
+        else:
+            secret = token or os.environ.get("GITHUB_TOKEN") or ""
+        res = GitHubResource(config=GitHubConfig(token=secret, base_url=base_url),
                              owner=owner, repo=repo, ref=self.ref)
         self.ws = Workspace({"/d": res}, mode=MountMode.READ)
+
+    async def authorize(self):
+        """Mint (or renew) the App's token off the event loop before reading."""
+        if self.app is not None:
+            await self.app.refresh(self.owner, self.repo)
 
     async def _sh(self, cmd):
         r = await self.ws.execute(cmd)
@@ -91,16 +106,16 @@ class MirageGitHubSource:
         return "github:%s/%s@%s" % (self.owner, self.repo, self.ref)
 
 
-def resolve_source(spec, ref=None, token=None):
+def resolve_source(spec, ref=None, token=None, app=None, base_url=None):
     """Local path with a manifest -> LocalSource; '<org>/<repo>' -> MirageGitHubSource."""
     spec = spec.strip()
     if os.path.isdir(spec) and os.path.exists(os.path.join(spec, "manifest.json")):
         return LocalSource(spec)
     slug = spec.strip("/")
-    if slug.count("/") != 1:
+    if slug.count("/") != 1 or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", slug):
         raise ValueError("dataset must be '<org>/<repo>' or a local path, got %r" % spec)
     owner, repo = slug.split("/", 1)
-    return MirageGitHubSource(owner, repo, ref=ref, token=token)
+    return MirageGitHubSource(owner, repo, ref=ref, token=token, app=app, base_url=base_url)
 
 
 # --------------------------------------------------------------------------- #

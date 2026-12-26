@@ -60,7 +60,7 @@ by its GitHub `<org>/<repo>` (or a local path).
 |------|---------|
 | `load_dataset(repo, ref?, retrieval?)` | load a dataset by `<org>/<repo>` (read in place via Mirage, no clone) or a local path; `ref` picks a branch/tag, `retrieval` overrides the mode (`vector` \| `ontology` \| `hybrid` \| `auto`); returns its manifest summary |
 | `list_datasets()` | datasets currently loaded + the configured default |
-| `search(query, repo?, k?, scope?, close_over_requires?)` | top-k chunks (text, heading path, score, linked entities) |
+| `search(query, repo?, k?, scope?, close_over_requires?, ref?)` | top-k chunks (text, heading path, score, linked entities) |
 | `answer(query, repo?, k?, expand?, scope?, close_over_requires?)` | **graph-aware RAG bundle**: ontology facts + cited passages to compose an answer from |
 | `search_entities(query, repo?, limit?, scope?, close_over_requires?)` | find ontology entities by name/alias/summary, ranked by chunk references |
 | `get_entity(name_or_iri, repo?, scope?, close_over_requires?)` | one entity: type, tags, aliases, description, #linked chunks |
@@ -72,7 +72,9 @@ densely), `entity` (nearest entity descriptions, then their chunks; needs
 `embeddings.entity_vectors_glob`), `fused` (`ontology` + `entity`, rank fusion;
 recommended when entity vectors exist) and `auto` (`vector` when the dataset has embeddings, otherwise `ontology`).
 
-`repo` defaults to `ONTORAG_DEFAULT_REPO`, so clients can omit it.
+`repo` defaults to `ONTORAG_DEFAULT_REPO`, so clients can omit it. Every retrieval
+tool also takes `ref` (a branch or tag; default `ONTORAG_REF`): `repo@ref` is loaded
+and cached on its own.
 
 ### Pack scope
 
@@ -96,6 +98,36 @@ from what a user is entitled to.
 The server does not decide who may see what; whatever fronts it (an application
 that knows its users' entitlements) supplies the scope, and should not let clients
 choose it. Rules: <https://ontorag.org/provenance/#packs>.
+
+## Private datasets: a GitHub App
+
+A dataset built from a book someone bought lives in a **private** repo (the rule:
+<https://ontorag.org/provenance/#packs>). The server reads such repos as a GitHub App,
+not with a personal token:
+
+1. With `GITHUB_APP_ID` and its private key set, every `<org>/<repo>` is read with an
+   **installation access token**. The App's JWT (RS256, 9 minutes) finds the
+   installation that covers the repo (`GET /repos/{org}/{repo}/installation`, unless
+   `GITHUB_APP_INSTALLATION_ID` pins one), then
+   `POST /app/installations/{id}/access_tokens` mints a token for **that repo only**,
+   with `contents: read` and `metadata: read`. A token granted anything more is refused.
+2. Tokens are cached and replaced 10 minutes before they expire (they live an hour).
+   Mirage holds an `InstallationToken`, whose value is read on every request, so a
+   loaded dataset never needs reopening; before each tool call the server renews the
+   token off the event loop.
+3. A repo the App is not installed on raises "the GitHub App is not installed on
+   …" (or, with `GITHUB_TOKEN` set, is read with that token). Install the App on the
+   public datasets you serve too, or their reads go unauthenticated and hit GitHub's
+   rate limit.
+
+The App needs no webhook and no other permission. It is installed only on the dataset
+repos ("Only select repositories"). The code is `ontorag_mcp/github_app.py`; the tests
+(`tests/test_github_app.py`) run Mirage against a fake GitHub (`tests/fake_github.py`) and
+an invented dataset (`tests/fixtures/lantern-dataset`).
+
+The server still does not decide who may see what: whoever fronts it sends the repo,
+the ref and the scope. Run it where only that front can reach it (an internal network,
+no public route): any client that reaches it can read every repo the App is installed on.
 
 ## Quick start — HTTP transport (default)
 
@@ -140,7 +172,12 @@ claude mcp add ontorag -- docker run --rm -i \
 | `REDIS_URL` | – | if set (with `ontology` or `hybrid` mode), materialize the index into Redis (24 h TTL) and query from there — no per-instance load (serverless) |
 | `ONTORAG_REDIS_TTL` | `86400` | Redis index TTL in seconds |
 | `OLLAMA_URL` | `http://localhost:11434` | embedding server (only used in `vector` mode) |
-| `GITHUB_TOKEN` | – | token for Mirage's GitHub resource (private dataset repos) |
+| `GITHUB_TOKEN` | – | token for Mirage's GitHub resource (private dataset repos); used when no GitHub App is configured, or for a repo the App is not installed on |
+| `GITHUB_APP_ID` | – | a GitHub App's id: private repos are then read with its installation tokens (below) |
+| `GITHUB_APP_PRIVATE_KEY_FILE` | – | the App's private key (PEM), e.g. the Docker secret `/run/secrets/ontorag_github_app_key`; `GITHUB_APP_PRIVATE_KEY` takes the PEM itself |
+| `GITHUB_APP_INSTALLATION_ID` | – | optional: one installation for every repo; by default it is found per repo |
+| `GITHUB_API_URL` | `https://api.github.com` | another API root (GitHub Enterprise, or a fake in tests) |
+| `ONTORAG_MAX_DATASETS` | `0` | keep at most this many datasets loaded, least recently used out first (`0`: no limit) |
 | `ONTORAG_TRANSPORT` | `streamable-http` | `streamable-http` \| `sse` \| `stdio` |
 | `ONTORAG_HOST` / `ONTORAG_PORT` | `0.0.0.0` / `8765` | bind for HTTP transports |
 

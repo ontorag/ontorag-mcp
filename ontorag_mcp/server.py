@@ -14,20 +14,32 @@ Env:
   ONTORAG_REF            git ref for GitHub-backed datasets (default "main")
   OLLAMA_URL             embedding server (default http://localhost:11434)
   GITHUB_TOKEN           token for Mirage's GitHub resource (private repos)
+  GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY_FILE
+                         a GitHub App instead: installation tokens per repo, read-only,
+                         renewed before expiry (github_app.py); GITHUB_APP_INSTALLATION_ID
+                         pins one installation, GITHUB_API_URL another API root
+  ONTORAG_MAX_DATASETS   keep at most this many datasets loaded (least recently used
+                         goes first; 0 = no limit)
   ONTORAG_TRANSPORT      "streamable-http" (default) | "sse" | "stdio"
   ONTORAG_HOST / PORT    bind for http transports (default 0.0.0.0:8765)
 """
 import asyncio
 import os
+import re
+from collections import OrderedDict
 
 from mcp.server.fastmcp import FastMCP
 
+from .github_app import GitHubApp
 from .store import Dataset, resolve_source
 
 DEFAULT_REPO = os.environ.get("ONTORAG_DEFAULT_REPO", "").strip()
 DEFAULT_REF = os.environ.get("ONTORAG_REF") or None
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN") or None
+GITHUB_APP = GitHubApp.from_env()
+GITHUB_API_URL = (os.environ.get("GITHUB_API_URL") or "").rstrip("/") or None
+MAX_DATASETS = int(os.environ.get("ONTORAG_MAX_DATASETS", "0") or 0)
 # "vector" (dense, needs the dataset's embeddings + embedder), "ontology"
 # (embedding-free: entity-graph + lexical/BM25; no vectors loaded), or "auto".
 RETRIEVAL = os.environ.get("ONTORAG_RETRIEVAL", "vector").strip()
@@ -40,7 +52,8 @@ REDIS_TTL = int(os.environ.get("ONTORAG_REDIS_TTL", str(24 * 3600)))
 # serverless/per-request invocation (Vercel). Local `mcp.run` works either way.
 STATELESS = os.environ.get("ONTORAG_STATELESS", "").lower() in ("1", "true", "yes")
 mcp = FastMCP("ontorag", stateless_http=STATELESS, json_response=STATELESS)
-_loaded = {}              # spec -> Dataset | RedisDataset
+_loaded = OrderedDict()   # key ("spec" or "spec@ref") -> Dataset | RedisDataset, most recent last
+_sources = {}             # key -> its source (re-authorized before every use)
 _lock = asyncio.Lock()
 _redis = None
 
@@ -49,27 +62,53 @@ def _use_redis():
     return bool(REDIS_URL) and RETRIEVAL in ("ontology", "hybrid")
 
 
-async def _get(repo):
+def _source(spec, ref):
+    return resolve_source(spec, ref=ref or DEFAULT_REF, token=GITHUB_TOKEN, app=GITHUB_APP,
+                          base_url=GITHUB_API_URL)
+
+
+def _keep(key, ds, src):
+    _loaded[key] = ds
+    _loaded.move_to_end(key)
+    _sources[key] = src
+    while MAX_DATASETS and len(_loaded) > MAX_DATASETS:
+        old, _ = _loaded.popitem(last=False)
+        _sources.pop(old, None)
+
+
+async def _open(src, key, mode):
+    authorize = getattr(src, "authorize", None)
+    if authorize:
+        await authorize()
+    if REDIS_URL and mode in ("ontology", "hybrid"):
+        global _redis
+        from . import redis_store
+        if _redis is None:
+            _redis = redis_store.client(REDIS_URL)
+        # cheap: no data load — populated lazily in Redis with 24 h TTL
+        return redis_store.RedisDataset(_redis, key, src, ttl=REDIS_TTL, mode=mode, ollama_url=OLLAMA_URL)
+    return await Dataset.from_source(src, ollama_url=OLLAMA_URL, retrieval=mode)
+
+
+async def _get(repo, ref=""):
     spec = (repo or DEFAULT_REPO).strip()
     if not spec:
         raise ValueError("No dataset specified. Pass repo='<org>/<repo>' "
                          "or set ONTORAG_DEFAULT_REPO.")
-    if spec not in _loaded:
+    if ref and (not re.fullmatch(r"[A-Za-z0-9._/-]{1,100}", ref) or ".." in ref):
+        raise ValueError("ref must be a branch or tag name, got %r" % ref)
+    key = spec + ("@" + ref if ref else "")
+    if key not in _loaded:
         async with _lock:
-            if spec not in _loaded:
-                src = resolve_source(spec, ref=DEFAULT_REF, token=GITHUB_TOKEN)
-                if _use_redis():
-                    global _redis
-                    from . import redis_store
-                    if _redis is None:
-                        _redis = redis_store.client(REDIS_URL)
-                    # cheap: no data load — populated lazily in Redis with 24 h TTL
-                    _loaded[spec] = redis_store.RedisDataset(
-                        _redis, spec, src, ttl=REDIS_TTL, mode=RETRIEVAL, ollama_url=OLLAMA_URL)
-                else:
-                    _loaded[spec] = await Dataset.from_source(
-                        src, ollama_url=OLLAMA_URL, retrieval=RETRIEVAL)
-    return _loaded[spec]
+            if key not in _loaded:
+                src = _source(spec, ref)
+                _keep(key, await _open(src, key, RETRIEVAL), src)
+    else:
+        _loaded.move_to_end(key)
+        authorize = getattr(_sources.get(key), "authorize", None)
+        if authorize:
+            await authorize()   # a Redis-backed dataset reads its source again on a cache miss
+    return _loaded[key]
 
 
 async def _result(x):
@@ -100,76 +139,76 @@ async def load_dataset(repo: str, ref: str = "", retrieval: str = "") -> dict:
     naming it), 'fused' (ontology + entity, rank fusion; best recall when the
     dataset has entity vectors), or 'auto'."""
     spec = repo.strip()
-    src = resolve_source(spec, ref=ref or DEFAULT_REF, token=GITHUB_TOKEN)
-    mode = retrieval or RETRIEVAL
-    if REDIS_URL and mode in ("ontology", "hybrid"):
-        global _redis
-        from . import redis_store
-        if _redis is None:
-            _redis = redis_store.client(REDIS_URL)
-        _loaded[spec] = redis_store.RedisDataset(
-            _redis, spec, src, ttl=REDIS_TTL, mode=mode, ollama_url=OLLAMA_URL)
-    else:
-        _loaded[spec] = await Dataset.from_source(src, ollama_url=OLLAMA_URL, retrieval=mode)
-    return await _result(_loaded[spec].info())
+    key = spec + ("@" + ref if ref else "")
+    src = _source(spec, ref)
+    _keep(key, await _open(src, key, retrieval or RETRIEVAL), src)
+    return await _result(_loaded[key].info())
 
 
 @mcp.tool()
 async def search(query: str, repo: str = "", k: int = 6, scope: list[str] | None = None,
-                 close_over_requires: bool = False) -> list:
+                 close_over_requires: bool = False, ref: str = "") -> list:
     """Semantic search: top-k most relevant chunks (text, heading path, similarity
     score, and the ontology entities each chunk mentions).
     `scope` limits results to the given packs plus the shared spine;
-    `close_over_requires` also adds the packs they depend on (composition, not access)."""
-    return await _result((await _get(repo)).search(
+    `close_over_requires` also adds the packs they depend on (composition, not access).
+    `ref` reads that branch or tag of the dataset repo (default ONTORAG_REF)."""
+    return await _result((await _get(repo, ref)).search(
         query, k=k, scope=scope, close_over_requires=close_over_requires))
 
 
 @mcp.tool()
 async def answer(query: str, repo: str = "", k: int = 6, expand: int = 3,
-                 scope: list[str] | None = None, close_over_requires: bool = False) -> dict:
+                 scope: list[str] | None = None, close_over_requires: bool = False,
+                 ref: str = "") -> dict:
     """Graph-aware RAG retrieval. Returns a grounded, cited context bundle
     (ontology_facts + passages) for you to compose the final answer from — cite
     passages by their `cite` id. `expand` pulls in sibling chunks sharing the same
     ontology entities as the top hits.
     `scope` limits results to the given packs plus the shared spine;
-    `close_over_requires` also adds the packs they depend on (composition, not access)."""
-    return await _result((await _get(repo)).answer(
+    `close_over_requires` also adds the packs they depend on (composition, not access).
+    `ref` reads that branch or tag of the dataset repo (default ONTORAG_REF)."""
+    return await _result((await _get(repo, ref)).answer(
         query, k=k, expand=expand, scope=scope, close_over_requires=close_over_requires))
 
 
 @mcp.tool()
 async def search_entities(query: str, repo: str = "", limit: int = 20,
-                          scope: list[str] | None = None, close_over_requires: bool = False) -> list:
+                          scope: list[str] | None = None, close_over_requires: bool = False,
+                          ref: str = "") -> list:
     """Find ontology entities (Characters, Spells, Houses, Covenants, Creatures,
     concepts, …) whose name/alias/summary matches `query`, ranked by chunk references.
     `scope` limits results to the given packs plus the shared spine;
-    `close_over_requires` also adds the packs they depend on (composition, not access)."""
-    return await _result((await _get(repo)).search_entities(
+    `close_over_requires` also adds the packs they depend on (composition, not access).
+    `ref` reads that branch or tag of the dataset repo (default ONTORAG_REF)."""
+    return await _result((await _get(repo, ref)).search_entities(
         query, limit=limit, scope=scope, close_over_requires=close_over_requires))
 
 
 @mcp.tool()
 async def get_entity(name_or_iri: str, repo: str = "", scope: list[str] | None = None,
-                     close_over_requires: bool = False) -> dict:
+                     close_over_requires: bool = False, ref: str = "") -> dict:
     """Look up one ontology entity by IRI or name/alias: its type, tags, aliases,
     description, and how many chunks reference it.
     `scope` limits results to the given packs plus the shared spine;
-    `close_over_requires` also adds the packs they depend on (composition, not access)."""
-    e = await _result((await _get(repo)).get_entity(
+    `close_over_requires` also adds the packs they depend on (composition, not access).
+    `ref` reads that branch or tag of the dataset repo (default ONTORAG_REF)."""
+    e = await _result((await _get(repo, ref)).get_entity(
         name_or_iri, scope=scope, close_over_requires=close_over_requires))
     return e or {"error": "entity not found: %s" % name_or_iri}
 
 
 @mcp.tool()
 async def entity_chunks(name_or_iri: str, repo: str = "", k: int = 8,
-                        scope: list[str] | None = None, close_over_requires: bool = False) -> list:
+                        scope: list[str] | None = None, close_over_requires: bool = False,
+                        ref: str = "") -> list:
     """Graph-grounded retrieval: chunks explicitly linked to a given ontology
     entity (no vector search) — read everything the corpus says about a specific
     Character, Spell, House, etc.
     `scope` limits results to the given packs plus the shared spine;
-    `close_over_requires` also adds the packs they depend on (composition, not access)."""
-    return await _result((await _get(repo)).entity_chunks(
+    `close_over_requires` also adds the packs they depend on (composition, not access).
+    `ref` reads that branch or tag of the dataset repo (default ONTORAG_REF)."""
+    return await _result((await _get(repo, ref)).entity_chunks(
         name_or_iri, k=k, scope=scope, close_over_requires=close_over_requires))
 
 

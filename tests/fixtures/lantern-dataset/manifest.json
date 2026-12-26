@@ -1,0 +1,27 @@
+{
+ "ontorag": "0.1",
+ "dataset": {
+  "id": "lantern-test",
+  "name": "Invented test dataset (two invented books)",
+  "version": "1",
+  "license": "CC0-1.0"
+ },
+ "ontology": {
+  "graph": "ontology/world.ttl",
+  "entity_index": "ontology/entities.jsonl",
+  "base_iri": "https://example.org/lanterns/id/"
+ },
+ "content": {
+  "chunks_glob": "content/chunks/*.jsonl",
+  "books": "content/books.json"
+ },
+ "composition": {
+  "model": "packs",
+  "version": "0.1",
+  "unit": "sourcebook",
+  "registry": "content/books.json",
+  "core": [
+   "tome-of-lost-lanterns"
+  ]
+ }
+}

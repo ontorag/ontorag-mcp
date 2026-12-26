@@ -1,0 +1,12 @@
+{
+ "tome-of-lost-lanterns": {
+  "title": "Tome of Lost Lanterns",
+  "requires": []
+ },
+ "fen-deeps-almanac": {
+  "title": "The Fen Deeps Almanac",
+  "requires": [
+   "tome-of-lost-lanterns"
+  ]
+ }
+}

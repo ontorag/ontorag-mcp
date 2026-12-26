@@ -23,6 +23,10 @@ services:
       ONTORAG_RETRIEVAL: ${ONTORAG_RETRIEVAL:-vector}
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      # or a GitHub App (README: "Private datasets: a GitHub App")
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_APP_PRIVATE_KEY_FILE: ${GITHUB_APP_PRIVATE_KEY_FILE:-}
+      GITHUB_APP_INSTALLATION_ID: ${GITHUB_APP_INSTALLATION_ID:-}
       # set to redis://redis:6379 (or an Upstash rediss:// URL) for serverless ontology mode
       REDIS_URL: ${REDIS_URL:-}
 
