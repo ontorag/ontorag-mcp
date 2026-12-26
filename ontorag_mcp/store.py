@@ -57,7 +57,7 @@ class MirageGitHubSource:
 
     Authentication, in order: a GitHub App (``app``: an installation token for this
     repo, renewed before it expires, see github_app.py), else ``token`` (or
-    GITHUB_TOKEN). ``base_url`` points Mirage at another API root (a fake in tests)."""
+    GITHUB_TOKEN / GITHUB_TOKEN_FILE). ``base_url`` points Mirage at another API root (a fake in tests)."""
     def __init__(self, owner, repo, ref=None, token=None, app=None, base_url=None):
         from mirage import MountMode, Workspace
         from mirage.resource.github import GitHubConfig, GitHubResource
@@ -68,7 +68,8 @@ class MirageGitHubSource:
             from .github_app import InstallationToken
             secret = InstallationToken(app, owner, repo)
         else:
-            secret = token or os.environ.get("GITHUB_TOKEN") or ""
+            from .github_app import token_from_env
+            secret = token or token_from_env() or ""
         res = GitHubResource(config=GitHubConfig(token=secret, base_url=base_url),
                              owner=owner, repo=repo, ref=self.ref)
         self.ws = Workspace({"/d": res}, mode=MountMode.READ)

@@ -18,7 +18,7 @@ from fake_github import FakeGitHub  # noqa: E402
 
 from ontorag_mcp import server  # noqa: E402
 from ontorag_mcp.github_app import (GitHubApp, GitHubAppError, InstallationToken,  # noqa: E402
-                                    NotInstalled)
+                                    NotInstalled, token_from_env)
 
 DATASET = Path(__file__).parent / "fixtures" / "lantern-dataset"
 APP_ID = "424242"
@@ -165,3 +165,42 @@ def test_least_recently_used_dataset_goes_first(gh, mcp_server, monkeypatch):
     asyncio.run(mcp_server.search("wax", repo="lantern-gm/tome-index", scope=[]))
     asyncio.run(mcp_server.search("wax", repo="lantern-gm/tome-index", scope=[], ref="main"))
     assert list(mcp_server._loaded) == ["lantern-gm/tome-index@main"]
+
+
+# ---------------------------------------------------------------- a plain token (GITHUB_TOKEN_FILE)
+
+
+def test_the_token_comes_from_the_env_or_its_file(tmp_path):
+    f = tmp_path / "ontorag_github_token"
+    f.write_text("gho_from-the-file\n")
+    assert token_from_env({}) is None
+    assert token_from_env({"GITHUB_TOKEN_FILE": str(f)}) == "gho_from-the-file"
+    assert token_from_env({"GITHUB_TOKEN": "gho_env", "GITHUB_TOKEN_FILE": str(f)}) == "gho_env"
+    assert token_from_env({"GITHUB_TOKEN_FILE": str(tmp_path / "missing")}) is None
+    f.write_text("none\n")  # a placeholder secret
+    assert token_from_env({"GITHUB_TOKEN_FILE": str(f)}) is None
+
+
+def test_mirage_reads_a_private_repo_with_a_token_file(gh, tmp_path, monkeypatch):
+    # a user's OAuth token: it reads every private repo the user can read, no installation
+    gh.tokens["gho_user-token"] = {"repos": ["lantern-gm/other-private"], "expires": float("inf")}
+    f = tmp_path / "ontorag_github_token"
+    f.write_text("gho_user-token\n")
+    monkeypatch.setattr(server, "GITHUB_APP", None)
+    monkeypatch.setattr(server, "GITHUB_TOKEN", token_from_env({"GITHUB_TOKEN_FILE": str(f)}))
+    monkeypatch.setattr(server, "GITHUB_API_URL", gh.url)
+    monkeypatch.setattr(server, "RETRIEVAL", "ontology")
+    monkeypatch.setattr(server, "REDIS_URL", None)
+    monkeypatch.setattr(server, "DEFAULT_REF", None)
+    server._loaded.clear()
+    server._sources.clear()
+    try:
+        hits = asyncio.run(server.search("wax seal lantern guild", repo="lantern-gm/other-private",
+                                         k=5, scope=["tome-of-lost-lanterns"]))
+        assert hits and {h["doc"] for h in hits} == {"tome-of-lost-lanterns"}
+        reads = [c for c in gh.calls if c[1].startswith("/repos/lantern-gm/other-private/git/")]
+        assert reads and all(kind == "token" for _, _, kind in reads)
+        assert not any(kind == "jwt" for _, _, kind in gh.calls)  # no App involved
+    finally:
+        server._loaded.clear()
+        server._sources.clear()

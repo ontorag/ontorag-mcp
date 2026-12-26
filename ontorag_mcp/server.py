@@ -13,7 +13,8 @@ Env:
   ONTORAG_DEFAULT_REPO   default "<org>/<repo>" (or local path) so tools can omit `repo`
   ONTORAG_REF            git ref for GitHub-backed datasets (default: the repo's default branch)
   OLLAMA_URL             embedding server (default http://localhost:11434)
-  GITHUB_TOKEN           token for Mirage's GitHub resource (private repos)
+  GITHUB_TOKEN           token for Mirage's GitHub resource (private repos); or
+  GITHUB_TOKEN_FILE      a file holding it (a Docker secret); "none" is no token
   GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY_FILE
                          a GitHub App instead: installation tokens per repo, read-only,
                          renewed before expiry (github_app.py); GITHUB_APP_INSTALLATION_ID
@@ -30,13 +31,13 @@ from collections import OrderedDict
 
 from mcp.server.fastmcp import FastMCP
 
-from .github_app import GitHubApp
+from .github_app import GitHubApp, token_from_env
 from .store import Dataset, resolve_source
 
 DEFAULT_REPO = os.environ.get("ONTORAG_DEFAULT_REPO", "").strip()
 DEFAULT_REF = os.environ.get("ONTORAG_REF") or None
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
-GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN") or None
+GITHUB_TOKEN = token_from_env()
 GITHUB_APP = GitHubApp.from_env()
 GITHUB_API_URL = (os.environ.get("GITHUB_API_URL") or "").rstrip("/") or None
 MAX_DATASETS = int(os.environ.get("ONTORAG_MAX_DATASETS", "0") or 0)

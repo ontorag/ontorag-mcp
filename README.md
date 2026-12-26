@@ -120,6 +120,11 @@ not with a personal token:
    public datasets you serve too, or their reads go unauthenticated and hit GitHub's
    rate limit.
 
+Without an App, a plain token does it: `GITHUB_TOKEN`, or `GITHUB_TOKEN_FILE` naming a file
+(a Docker secret) that holds it. A user's OAuth token reads every private repo that user can
+read; it is what gm-central's stack uses (one token, shared, from the OnToRag OAuth App's
+Device Flow).
+
 The App needs no webhook and no other permission. It is installed only on the dataset
 repos ("Only select repositories"). The code is `ontorag_mcp/github_app.py`; the tests
 (`tests/test_github_app.py`) run Mirage against a fake GitHub (`tests/fake_github.py`) and
@@ -173,6 +178,7 @@ claude mcp add ontorag -- docker run --rm -i \
 | `ONTORAG_REDIS_TTL` | `86400` | Redis index TTL in seconds |
 | `OLLAMA_URL` | `http://localhost:11434` | embedding server (only used in `vector` mode) |
 | `GITHUB_TOKEN` | – | token for Mirage's GitHub resource (private dataset repos); used when no GitHub App is configured, or for a repo the App is not installed on |
+| `GITHUB_TOKEN_FILE` | – | a file holding that token, e.g. the Docker secret `/run/secrets/ontorag_github_token` (read when `GITHUB_TOKEN` is unset; `none` counts as no token) |
 | `GITHUB_APP_ID` | – | a GitHub App's id: private repos are then read with its installation tokens (below) |
 | `GITHUB_APP_PRIVATE_KEY_FILE` | – | the App's private key (PEM), e.g. the Docker secret `/run/secrets/ontorag_github_app_key`; `GITHUB_APP_PRIVATE_KEY` takes the PEM itself |
 | `GITHUB_APP_INSTALLATION_ID` | – | optional: one installation for every repo; by default it is found per repo |

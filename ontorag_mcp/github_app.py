@@ -48,6 +48,20 @@ REFRESH_MARGIN = 600      # seconds before expiry a token is replaced
 JWT_LIFETIME = 540        # GitHub allows at most 10 minutes
 
 
+def token_from_env(env=None):
+    """A plain token (a user's OAuth token, or a personal access token) for private repos:
+    ``GITHUB_TOKEN``, else the file ``GITHUB_TOKEN_FILE`` names (a Docker secret, e.g.
+    /run/secrets/ontorag_github_token). Surrounding whitespace is dropped; empty, a missing
+    file, or the literal ``none`` (a placeholder secret) is no token."""
+    e = os.environ if env is None else env
+    tok = (e.get("GITHUB_TOKEN") or "").strip()
+    path = (e.get("GITHUB_TOKEN_FILE") or "").strip()
+    if not tok and path and os.path.isfile(path):
+        with open(path, encoding="utf-8") as f:
+            tok = f.read().strip()
+    return None if not tok or tok.lower() == "none" else tok
+
+
 class GitHubAppError(RuntimeError):
     pass
 
