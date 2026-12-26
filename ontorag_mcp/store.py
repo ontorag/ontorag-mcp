@@ -61,7 +61,8 @@ class MirageGitHubSource:
     def __init__(self, owner, repo, ref=None, token=None, app=None, base_url=None):
         from mirage import MountMode, Workspace
         from mirage.resource.github import GitHubConfig, GitHubResource
-        self.owner, self.repo, self.ref = owner, repo, ref or "main"
+        # no ref: Mirage follows the repo's default branch (main, master, ...)
+        self.owner, self.repo, self.ref = owner, repo, ref or None
         self.app = app
         if app is not None:
             from .github_app import InstallationToken
@@ -103,7 +104,7 @@ class MirageGitHubSource:
         return sorted(rels)
 
     def describe(self):
-        return "github:%s/%s@%s" % (self.owner, self.repo, self.ref)
+        return "github:%s/%s@%s" % (self.owner, self.repo, self.ref or "default")
 
 
 def resolve_source(spec, ref=None, token=None, app=None, base_url=None):

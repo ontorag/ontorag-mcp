@@ -11,7 +11,7 @@ Transport: HTTP (streamable-http) by default — MCP at http://<host>:<port>/mcp
 
 Env:
   ONTORAG_DEFAULT_REPO   default "<org>/<repo>" (or local path) so tools can omit `repo`
-  ONTORAG_REF            git ref for GitHub-backed datasets (default "main")
+  ONTORAG_REF            git ref for GitHub-backed datasets (default: the repo's default branch)
   OLLAMA_URL             embedding server (default http://localhost:11434)
   GITHUB_TOKEN           token for Mirage's GitHub resource (private repos)
   GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY_FILE

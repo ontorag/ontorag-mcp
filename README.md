@@ -167,7 +167,7 @@ claude mcp add ontorag -- docker run --rm -i \
 | var | default | meaning |
 |-----|---------|---------|
 | `ONTORAG_DEFAULT_REPO` | – | `<org>/<repo>` (or local path) so tools can omit `repo` |
-| `ONTORAG_REF` | `main` | git ref for GitHub-backed datasets |
+| `ONTORAG_REF` | the repo's default branch | git ref for GitHub-backed datasets |
 | `ONTORAG_RETRIEVAL` | `vector` | `vector` (dense, in-memory) \| `ontology` (embedding-free entity-graph + BM25) \| `hybrid` (Redis: sparse candidates + dense re-rank) \| `entity` (nearest entity descriptions → their chunks) \| `fused` (ontology + entity, rank fusion) \| `auto` |
 | `REDIS_URL` | – | if set (with `ontology` or `hybrid` mode), materialize the index into Redis (24 h TTL) and query from there — no per-instance load (serverless) |
 | `ONTORAG_REDIS_TTL` | `86400` | Redis index TTL in seconds |

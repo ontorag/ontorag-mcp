@@ -19,7 +19,7 @@ services:
       ONTORAG_HOST: 0.0.0.0
       ONTORAG_PORT: "8765"
       ONTORAG_DEFAULT_REPO: ${ONTORAG_DEFAULT_REPO:-openfantasymap/amol-ontorag}
-      ONTORAG_REF: ${ONTORAG_REF:-main}
+      ONTORAG_REF: ${ONTORAG_REF:-}
       ONTORAG_RETRIEVAL: ${ONTORAG_RETRIEVAL:-vector}
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
