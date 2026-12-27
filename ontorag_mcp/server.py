@@ -23,6 +23,9 @@ Env:
                          goes first; 0 = no limit)
   ONTORAG_TRANSPORT      "streamable-http" (default) | "sse" | "stdio"
   ONTORAG_HOST / PORT    bind for http transports (default 0.0.0.0:8765)
+  ONTORAG_ALLOWED_HOSTS  comma-separated Host header values the MCP SDK's DNS-rebinding
+                         protection accepts (e.g. "ontorag:8765,ontorag" when another
+                         service calls it by its Docker service name); unset = SDK default
 """
 import asyncio
 import os
@@ -224,6 +227,14 @@ def main():
     if transport in ("streamable-http", "sse"):
         mcp.settings.host = os.environ.get("ONTORAG_HOST", "0.0.0.0")
         mcp.settings.port = int(os.environ.get("ONTORAG_PORT", "8765"))
+        hosts = [h.strip() for h in os.environ.get("ONTORAG_ALLOWED_HOSTS", "").split(",") if h.strip()]
+        if hosts:
+            # The SDK's DNS-rebinding protection only accepts localhost by default, so a call by a
+            # Docker service name ("ontorag:8765") gets 421 Misdirected Request. Keep the
+            # protection on and allow the names this deployment is reached by.
+            from mcp.server.transport_security import TransportSecuritySettings
+            mcp.settings.transport_security = TransportSecuritySettings(
+                enable_dns_rebinding_protection=True, allowed_hosts=hosts, allowed_origins=[])
     mcp.run(transport=transport)
 
 
