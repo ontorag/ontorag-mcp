@@ -18,7 +18,7 @@ Key space (prefix `ontorag:<spec>:`):
   alias:<norm>         JSON [iri,...]            (query entity matching)
   echunks:<iri>        JSON [chunk_id,...]       (entity -> chunks)
   edf      (hash)      iri -> document frequency (for entity idf)
-  chunk:<id>           JSON {text,doc,heading_path,entities}
+  chunk:<id>           JSON {text,doc,heading_path,entities; seq,page,page_end,page_label if any}
   df       (hash)      token -> document frequency
   doclen   (hash)      chunk_id -> token count
   tok:<token>          JSON [[chunk_id,tf],...]  (capped lexical postings)
@@ -34,7 +34,7 @@ from collections import Counter
 import numpy as np
 import redis.asyncio as aioredis
 
-from .store import (Dataset, _embed_hashed, _embed_ollama, _norm_name, _tokenize,
+from .store import (Dataset, chunk_place, _embed_hashed, _embed_ollama, _norm_name, _tokenize,
                     entity_in_scope, entity_record, entity_row, resolve_scope)
 
 TTL = 24 * 3600
@@ -110,7 +110,7 @@ async def populate_redis(source, r, spec, ttl=TTL, mode="ontology", ollama_url="
     postings = {}
     for cid, c in ds.chunks.items():
         setk("chunk:" + cid, json.dumps({"text": c["text"], "doc": c["doc"],
-                                         "heading_path": c.get("heading_path", []),
+                                         "heading_path": c.get("heading_path", []), **chunk_place(c),
                                          "entities": c.get("entities", [])}))
         toks = _tokenize(c["text"])
         doclen[cid] = len(toks)
@@ -303,7 +303,7 @@ class RedisDataset:
     def _hit(self, cid, score, chunks, labels):
         c = chunks[cid]
         return {"id": cid, "doc": c["doc"], "score": round(float(score), 4),
-                "heading_path": c.get("heading_path", []),
+                "heading_path": c.get("heading_path", []), **chunk_place(c),
                 "entities": labels, "text": c["text"]}
 
     async def search(self, query, k=6, scope=None, close_over_requires=False):
@@ -379,7 +379,7 @@ class RedisDataset:
                   "summary": ents[i].get("summary", "")} for i in all_iris
                  if i in ents and entity_in_scope(ents[i], packs)]
         passages = [{"cite": cid, "doc": chunks[cid]["doc"],
-                     "heading_path": chunks[cid].get("heading_path", []),
+                     "heading_path": chunks[cid].get("heading_path", []), **chunk_place(chunks[cid]),
                      "entities": labelmap.get(cid, []), "text": chunks[cid]["text"]} for cid in used]
         return {"query": query, "matched_entities": await self._entity_labels(qe),
                 "ontology_facts": facts, "passages": passages,
@@ -426,7 +426,7 @@ class RedisDataset:
                   "summary": ents[i].get("summary", "")} for i in all_iris
                  if i in ents and entity_in_scope(ents[i], packs)]
         passages = [{"cite": cid, "doc": chunks[cid]["doc"],
-                     "heading_path": chunks[cid].get("heading_path", []),
+                     "heading_path": chunks[cid].get("heading_path", []), **chunk_place(chunks[cid]),
                      "entities": labelmap[cid], "text": chunks[cid]["text"]} for cid in used]
         return {"query": query, "matched_entities": await self._entity_labels(qe),
                 "ontology_facts": facts, "passages": passages,

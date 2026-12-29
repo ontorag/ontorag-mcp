@@ -314,6 +314,16 @@ def chunk_in_scope(c, packs):
 #  Dataset
 # --------------------------------------------------------------------------- #
 
+# a chunk's place in its book, when the dataset keeps one (OnToRag 0.1 chunk.schema.json: seq,
+# page, page_end, page_label): passed through on every row a chunk makes, so a client can cite
+# "p. 3" and keep the book's order; datasets without them give the same rows as before
+PLACE_FIELDS = ("seq", "page", "page_end", "page_label")
+
+
+def chunk_place(c):
+    return {f: c[f] for f in PLACE_FIELDS if c.get(f) is not None}
+
+
 class Dataset:
     def __init__(self, manifest, emb_cfg, entities, chunks, vid_to_vec, ollama_url, origin,
                  retrieval="vector", registry=None, ent_to_vec=None):
@@ -486,7 +496,7 @@ class Dataset:
     def _hit(self, cid, score):
         c = self.chunks[cid]
         return {"id": cid, "doc": c["doc"], "score": round(float(score), 4),
-                "heading_path": c.get("heading_path", []),
+                "heading_path": c.get("heading_path", []), **chunk_place(c),
                 "entities": self._entity_labels(c.get("entities", [])), "text": c["text"]}
 
     def search(self, query, k=6, qvec=None, scope=None, close_over_requires=False):
@@ -614,7 +624,7 @@ class Dataset:
         facts = self._facts(set(ents[:k]) | {i for cid in used for i in self.chunks[cid].get("entities", [])},
                             packs)
         passages = [{"cite": cid, "doc": self.chunks[cid]["doc"],
-                     "heading_path": self.chunks[cid].get("heading_path", []),
+                     "heading_path": self.chunks[cid].get("heading_path", []), **chunk_place(self.chunks[cid]),
                      "entities": self._entity_labels(self.chunks[cid].get("entities", [])),
                      "text": self.chunks[cid]["text"]} for cid in used]
         return {"query": query, "matched_entities": self._entity_labels(ents[:k]),
@@ -652,7 +662,7 @@ class Dataset:
         facts = self._facts(set(matched) | {i for cid in used[:k] for i in self.chunks[cid].get("entities", [])},
                             packs)
         passages = [{"cite": cid, "doc": self.chunks[cid]["doc"],
-                     "heading_path": self.chunks[cid].get("heading_path", []),
+                     "heading_path": self.chunks[cid].get("heading_path", []), **chunk_place(self.chunks[cid]),
                      "entities": self._entity_labels(self.chunks[cid].get("entities", [])),
                      "text": self.chunks[cid]["text"]} for cid in used]
         return {"query": query, "matched_entities": self._entity_labels(matched),
@@ -685,7 +695,7 @@ class Dataset:
         facts = self._facts({i for cid in used for i in self.chunks[cid].get("entities", [])} | set(qe),
                             packs)
         passages = [{"cite": cid, "doc": self.chunks[cid]["doc"],
-                     "heading_path": self.chunks[cid].get("heading_path", []),
+                     "heading_path": self.chunks[cid].get("heading_path", []), **chunk_place(self.chunks[cid]),
                      "entities": self._entity_labels(self.chunks[cid].get("entities", [])),
                      "text": self.chunks[cid]["text"]} for cid in used]
         return {"query": query, "matched_entities": self._entity_labels(sorted(qe)),
@@ -728,7 +738,7 @@ class Dataset:
         used = chosen + expanded
         facts = self._facts({i for cid in used for i in self.chunks[cid].get("entities", [])}, packs)
         passages = [{"cite": cid, "doc": self.chunks[cid]["doc"],
-                     "heading_path": self.chunks[cid].get("heading_path", []),
+                     "heading_path": self.chunks[cid].get("heading_path", []), **chunk_place(self.chunks[cid]),
                      "entities": self._entity_labels(self.chunks[cid].get("entities", [])),
                      "text": self.chunks[cid]["text"]} for cid in used]
         return {"query": query, "ontology_facts": facts, "passages": passages,
@@ -757,7 +767,7 @@ class Dataset:
         facts = self._facts({i for cid in used for i in self.chunks[cid].get("entities", [])} | set(qe),
                             packs)
         passages = [{"cite": cid, "doc": self.chunks[cid]["doc"],
-                     "heading_path": self.chunks[cid].get("heading_path", []),
+                     "heading_path": self.chunks[cid].get("heading_path", []), **chunk_place(self.chunks[cid]),
                      "entities": self._entity_labels(self.chunks[cid].get("entities", [])),
                      "text": self.chunks[cid]["text"]} for cid in used]
         return {"query": query, "matched_entities": self._entity_labels(sorted(qe)),
