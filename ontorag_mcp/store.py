@@ -26,6 +26,64 @@ def _norm_name(s):
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]", "", re.sub(r"^the\s+", "", s.lower()))).strip()
 
 
+# search_entities rows carry the entity's other names and the IRIs a dataset says are the same
+# thing, so a client can join entities across datasets without relying on names alone.
+# ONTORAG_ENTITY_ALIASES=off returns the rows as before (iri, label, types, tags, summary,
+# linked_chunks).
+ENTITY_ALIASES = os.environ.get("ONTORAG_ENTITY_ALIASES", "on").strip().lower() not in ("off", "0", "false", "no")
+
+# Where an entity index row may put owl:sameAs (OntoRAG's entity index has `aliases`, which the
+# builders fill from rdfs:label and skos:altLabel; sameAs is read under any of these keys).
+SAME_AS_KEYS = ("sameAs", "same_as", "owl:sameAs", "http://www.w3.org/2002/07/owl#sameAs", "schema:sameAs")
+
+
+def entity_aliases(e):
+    """The entity's other names: its `aliases` (rdfs:label variants, skos:altLabel), without
+    repeats and without the label itself."""
+    label = (e.get("label") or "").strip()
+    out, seen = [], {label.casefold()}
+    for a in e.get("aliases") or []:
+        a = (a or "").strip() if isinstance(a, str) else ""
+        if a and a.casefold() not in seen:
+            seen.add(a.casefold())
+            out.append(a)
+    return out
+
+
+def entity_same_as(e):
+    """The IRIs the dataset says are the same thing as this entity (owl:sameAs), as strings."""
+    out = []
+    for key in SAME_AS_KEYS:
+        v = e.get(key)
+        for x in v if isinstance(v, list) else [v] if v else []:
+            iri = (x.get("@id") or x.get("iri")) if isinstance(x, dict) else x
+            if isinstance(iri, str) and iri.startswith(("http://", "https://")) and iri != e.get("iri"):
+                out.append(iri)
+    return list(dict.fromkeys(out))
+
+
+def entity_row(e, linked_chunks):
+    """One search_entities row. The first six fields are the original response; `aliases` and
+    `sameAs` were added (always lists) unless ONTORAG_ENTITY_ALIASES=off."""
+    row = {"iri": e["iri"], "label": e["label"], "types": e.get("types", []),
+           "tags": e.get("tags", []), "summary": e.get("summary", ""),
+           "linked_chunks": linked_chunks}
+    if ENTITY_ALIASES:
+        row["aliases"] = entity_aliases(e)
+        row["sameAs"] = entity_same_as(e)
+    return row
+
+
+def entity_record(e, linked_chunks):
+    """get_entity's record: everything the index keeps (aliases as the dataset gives them),
+    plus `linked_chunks` and, unless switched off, a normalised `sameAs`."""
+    out = dict(e)
+    out["linked_chunks"] = linked_chunks
+    if ENTITY_ALIASES:
+        out["sameAs"] = entity_same_as(e)
+    return out
+
+
 def _shq(s):
     return "'" + s.replace("'", "'\\''") + "'"
 
@@ -719,9 +777,7 @@ class Dataset:
         e = self._resolve_entity(key)
         if not e or not entity_in_scope(e, packs):
             return None
-        out = dict(e)
-        out["linked_chunks"] = len(self._scoped_chunks(self._ent_chunks.get(e["iri"], []), packs))
-        return out
+        return entity_record(e, len(self._scoped_chunks(self._ent_chunks.get(e["iri"], []), packs)))
 
     def search_entities(self, query, limit=20, scope=None, close_over_requires=False):
         packs = self.scope(scope, close_over_requires)
@@ -734,9 +790,7 @@ class Dataset:
             if ql in hay:
                 hits.append((len(self._scoped_chunks(self._ent_chunks.get(e["iri"], []), packs)), e))
         hits.sort(key=lambda x: -x[0])
-        return [{"iri": e["iri"], "label": e["label"], "types": e.get("types", []),
-                 "tags": e.get("tags", []), "summary": e.get("summary", ""),
-                 "linked_chunks": n} for n, e in hits[:limit]]
+        return [entity_row(e, n) for n, e in hits[:limit]]
 
     def entity_chunks(self, key, k=8, scope=None, close_over_requires=False):
         packs = self.scope(scope, close_over_requires)

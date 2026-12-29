@@ -35,7 +35,7 @@ import numpy as np
 import redis.asyncio as aioredis
 
 from .store import (Dataset, _embed_hashed, _embed_ollama, _norm_name, _tokenize,
-                    entity_in_scope, resolve_scope)
+                    entity_in_scope, entity_record, entity_row, resolve_scope)
 
 TTL = 24 * 3600
 READY_EARLY = 600          # ready marker expires this many seconds before data
@@ -454,7 +454,7 @@ class RedisDataset:
         else:
             cidsraw = await self.r.get(self.P + "echunks:" + iri)
             e["linked_chunks"] = len(await self._in_scope_cids(json.loads(cidsraw) if cidsraw else [], packs))
-        return e
+        return entity_record(e, e["linked_chunks"])
 
     async def search_entities(self, query, limit=20, scope=None, close_over_requires=False):
         packs = await self.scope(scope, close_over_requires)
@@ -467,9 +467,7 @@ class RedisDataset:
         else:
             echunks = await self._mget("echunks:", list(iris))
             dfmap = {i: len(await self._in_scope_cids(c, packs)) for i, c in echunks.items()}
-        out = [{"iri": e["iri"], "label": e["label"], "types": e.get("types", []),
-                "tags": e.get("tags", []), "summary": e.get("summary", ""),
-                "linked_chunks": dfmap.get(e["iri"], 0)} for e in ents.values()]
+        out = [entity_row(e, dfmap.get(e["iri"], 0)) for e in ents.values()]
         out.sort(key=lambda x: -x["linked_chunks"])
         return out[:limit]
 

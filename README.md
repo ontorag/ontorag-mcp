@@ -62,7 +62,7 @@ by its GitHub `<org>/<repo>` (or a local path).
 | `list_datasets()` | datasets currently loaded + the configured default |
 | `search(query, repo?, k?, scope?, close_over_requires?, ref?)` | top-k chunks (text, heading path, score, linked entities) |
 | `answer(query, repo?, k?, expand?, scope?, close_over_requires?)` | **graph-aware RAG bundle**: ontology facts + cited passages to compose an answer from |
-| `search_entities(query, repo?, limit?, scope?, close_over_requires?)` | find ontology entities by name/alias/summary, ranked by chunk references |
+| `search_entities(query, repo?, limit?, scope?, close_over_requires?)` | find ontology entities by name/alias/summary, ranked by chunk references; each row also gives the entity's other names (`aliases`: rdfs:label variants, skos:altLabel, from the entity index) and `sameAs` (owl:sameAs IRIs), both lists (`ONTORAG_ENTITY_ALIASES=off` leaves them out) |
 | `get_entity(name_or_iri, repo?, scope?, close_over_requires?)` | one entity: type, tags, aliases, description, #linked chunks |
 | `entity_chunks(name_or_iri, repo?, k?, scope?, close_over_requires?)` | chunks explicitly linked to an entity (graph-grounded, no vector search) |
 

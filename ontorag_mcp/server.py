@@ -23,6 +23,8 @@ Env:
                          goes first; 0 = no limit)
   ONTORAG_TRANSPORT      "streamable-http" (default) | "sse" | "stdio"
   ONTORAG_HOST / PORT    bind for http transports (default 0.0.0.0:8765)
+  ONTORAG_ENTITY_ALIASES "off" leaves `aliases` and `sameAs` out of search_entities rows
+                         (and the normalised `sameAs` out of get_entity); default on
   ONTORAG_ALLOWED_HOSTS  comma-separated Host header values the MCP SDK's DNS-rebinding
                          protection accepts (e.g. "ontorag:8765,ontorag" when another
                          service calls it by its Docker service name); unset = SDK default
@@ -182,6 +184,9 @@ async def search_entities(query: str, repo: str = "", limit: int = 20,
                           ref: str = "") -> list:
     """Find ontology entities (Characters, Spells, Houses, Covenants, Creatures,
     concepts, …) whose name/alias/summary matches `query`, ranked by chunk references.
+    Each row: iri, label, types, tags, summary, linked_chunks, and the entity's other
+    names (`aliases`: rdfs:label variants, skos:altLabel) and `sameAs` (owl:sameAs IRIs
+    the dataset gives), both lists (left out when ONTORAG_ENTITY_ALIASES=off).
     `scope` limits results to the given packs plus the shared spine;
     `close_over_requires` also adds the packs they depend on (composition, not access).
     `ref` reads that branch or tag of the dataset repo (default ONTORAG_REF)."""
@@ -193,7 +198,7 @@ async def search_entities(query: str, repo: str = "", limit: int = 20,
 async def get_entity(name_or_iri: str, repo: str = "", scope: list[str] | None = None,
                      close_over_requires: bool = False, ref: str = "") -> dict:
     """Look up one ontology entity by IRI or name/alias: its type, tags, aliases,
-    description, and how many chunks reference it.
+    description, `sameAs` (owl:sameAs IRIs, a list), and how many chunks reference it.
     `scope` limits results to the given packs plus the shared spine;
     `close_over_requires` also adds the packs they depend on (composition, not access).
     `ref` reads that branch or tag of the dataset repo (default ONTORAG_REF)."""
